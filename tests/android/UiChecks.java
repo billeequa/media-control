@@ -16,6 +16,18 @@ import java.util.List;
 
 public class UiChecks extends Instrumentation {
     int checks=0;
+    private volatile Activity foregroundActivity;
+
+    @Override public void callActivityOnResume(Activity activity) {
+        super.callActivityOnResume(activity);
+        foregroundActivity = activity;
+    }
+
+    @Override public void callActivityOnPause(Activity activity) {
+        if (foregroundActivity == activity) foregroundActivity = null;
+        super.callActivityOnPause(activity);
+    }
+
     Object field(Object o,String name) throws Exception { Field f=o.getClass().getDeclaredField(name); f.setAccessible(true); return f.get(o); }
     Object uncheckedField(Object o,String name) { try{return field(o,name);}catch(Exception e){throw new RuntimeException(e);} }
     void ui(Runnable r) throws Exception { Throwable[] error={null}; runOnMainSync(()->{try{r.run();}catch(Throwable t){error[0]=t;}}); if(error[0]!=null)throw new Exception(error[0]); }
@@ -118,11 +130,20 @@ public class UiChecks extends Instrumentation {
             check(playing.getExtras() == null && paused[0].getController().getExtras() == null,
                 "Swiping sent a playback command");
 
-            sendKeyDownUpSync(KeyEvent.KEYCODE_HOME);
+            shell("input keyevent KEYCODE_HOME");
             settle();
-            target.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                .setClassName(target.getPackageName(), "com.jack.bigphoneplayer.MainActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            check(foregroundActivity == null, "Home did not pause the player activity");
+            int launchFlags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED;
+            shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+                + " -f " + launchFlags + " -n com.jack.bigphoneplayer/.MainActivity");
+            for (int attempt = 0; attempt < 20 && foregroundActivity == null; attempt++) {
+                waitForIdleSync();
+                Thread.sleep(100);
+            }
+            player = foregroundActivity;
+            check(player != null, "Launcher did not bring the player to the foreground");
+            check(playing.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
+                "The playing fixture stopped while the player was in the background");
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
 
             swipeSource(player, true);

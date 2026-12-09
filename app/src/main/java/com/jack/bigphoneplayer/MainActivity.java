@@ -211,7 +211,6 @@ public class MainActivity extends Activity implements MediaHub.Observer {
     @Override protected void onSaveInstanceState(Bundle state) { state.putInt("ui_process",android.os.Process.myPid()); state.putBoolean("settings_visible",settingsVisible); super.onSaveInstanceState(state); }
     @Override protected void onDestroy() { if (updater != null) updater.close(); super.onDestroy(); }
     @Override protected void onRestart() { super.onRestart(); showTab(false); }
-    @Override protected void onStop() { selectPlayingOnResume = true; super.onStop(); }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -220,9 +219,10 @@ public class MainActivity extends Activity implements MediaHub.Observer {
     }
     @Override protected void onResume() {
         super.onResume();
+        boolean preferPlaying = selectPlayingOnResume || returnToPlayer;
         if (returnToPlayer) showTab(false);
         returnToPlayer = false;
-        hub.observe(this, selectPlayingOnResume);
+        hub.observe(this, preferPlaying);
         selectPlayingOnResume = false;
         main.post(tick);
         if (!settingsVisible) controlsDock.showTouchHints();
