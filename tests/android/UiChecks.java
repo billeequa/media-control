@@ -99,6 +99,9 @@ public class UiChecks extends Instrumentation {
             fixtureState(PlaybackState.STATE_PLAYING);
             Activity player = open();
             View header = (View) field(player, "sourceHeader");
+            for (int attempt = 0; attempt < 40 && (Float) field(header, "hintAlpha") == 0; attempt++) {
+                Thread.sleep(50);
+            }
             check((Float) field(header, "hintAlpha") > 0, "Opening did not show the header swipe hint");
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
             View source = (View) field(player, "source");

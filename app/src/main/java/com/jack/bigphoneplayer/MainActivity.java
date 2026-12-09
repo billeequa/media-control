@@ -208,11 +208,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         settingsVisible = settings; playerPage.setVisibility(settings ? View.GONE : View.VISIBLE); settingsPage.setVisibility(settings ? View.VISIBLE : View.GONE);
         playerTab.setSelected(!settings); settingsTab.setSelected(settings);
         styleTab(playerTab,!settings); styleTab(settingsTab,settings);
-        if (!settings) showPlayerHints();
-    }
-    private void showPlayerHints() {
-        controlsDock.showTouchHints();
-        sourceHeader.showTouchHint();
+        if (!settings) controlsDock.showTouchHints();
     }
     @Override protected void onSaveInstanceState(Bundle state) { state.putInt("ui_process",android.os.Process.myPid()); state.putBoolean("settings_visible",settingsVisible); super.onSaveInstanceState(state); }
     @Override protected void onDestroy() { if (updater != null) updater.close(); super.onDestroy(); }
@@ -231,7 +227,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         hub.observe(this, preferPlaying);
         selectPlayingOnResume = false;
         main.post(tick);
-        if (!settingsVisible) showPlayerHints();
+        if (!settingsVisible) controlsDock.showTouchHints();
     }
     @Override protected void onPause() { returnToPlayer=true; main.removeCallbacks(tick); hub.unobserve(this); super.onPause(); }
     @Override public void changed() {

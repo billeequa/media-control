@@ -59,7 +59,7 @@ final class SourceHeader extends LinearLayout {
         return true;
     }
 
-    void showTouchHint() {
+    private void showTouchHint() {
         if (hintAnimation != null) hintAnimation.cancel();
         hintAlpha = ValueAnimator.areAnimatorsEnabled() ? 1 : 0;
         invalidate();
@@ -85,7 +85,9 @@ final class SourceHeader extends LinearLayout {
 
     @Override public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);
-        if (!visible && hintAnimation != null) {
+        if (visible) {
+            showTouchHint();
+        } else if (hintAnimation != null) {
             hintAnimation.cancel();
             hintAlpha = 0;
             invalidate();
