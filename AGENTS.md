@@ -17,7 +17,9 @@ sends the previous-track command directly when supported. Respect capabilities
 and reset the double-press state when changing source/session or tapping Next.
 On opening or returning to the app, display a currently playing session when
 available. Keep the source pinned during the visit until the user selects another
-app. A left/right swipe on the source picker cycles through active apps and wraps.
+app. A left/right swipe across the full Player header cycles through active apps
+and wraps. Briefly outline the full swipe area on opening. Tapping the source
+picker opens the app list.
 Source changes never send playback commands. Do not redirect stale notification
 actions to another source. Notification access is broad: explain it before opening settings, and
 do not inspect or store notification contents.

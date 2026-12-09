@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- Swipe anywhere across the top row to browse sources. A brief outline shows
+  the full swipe area when Player opens.
+
 ## 0.9.0
 
 - Show a currently playing media app when Big Phone Player opens or returns to the foreground.

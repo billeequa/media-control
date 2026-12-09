@@ -16,6 +16,7 @@ import java.util.*;
 public class MainActivity extends Activity implements MediaHub.Observer {
     private AppPalette palette;
     private TransportDock controlsDock;
+    private SourceHeader sourceHeader;
     private MediaHub hub;
     private TextView title, artist, timing, totalTime;
     private Button source;
@@ -55,7 +56,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(palette.background);
         FrameLayout pages = new FrameLayout(this);
         root.addView(pages, new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(10),dp(20),dp(10));
+        LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),0,dp(20),dp(10));
         // Keep touch targets away from system gestures when edge-to-edge is enforced.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -66,15 +67,13 @@ public class MainActivity extends Activity implements MediaHub.Observer {
             }
             return insets;
         });
-        LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
+        sourceHeader = new SourceHeader(this, palette, hub::cycleSource);
         TextView heading = text("BIG PHONE PLAYER",18,palette.text); heading.setLetterSpacing(.07f); heading.setSingleLine(true); heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heading.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        sourceHeader.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         source = button("Choose app  ▾",palette.text,palette.panel); source.setTextSize(19); source.setMaxLines(1); source.setEllipsize(android.text.TextUtils.TruncateAt.END);
         source.setMinWidth(0); source.setMinimumWidth(0); source.setOnClickListener(v -> chooseSource());
-        enableSourceSwipe();
-        LinearLayout.LayoutParams sourceParams = new LinearLayout.LayoutParams(0,dp(48),1.1f); sourceParams.leftMargin=dp(12); header.addView(source,sourceParams);
-        body.addView(header,params(-1,-2,0));
+        LinearLayout.LayoutParams sourceParams = new LinearLayout.LayoutParams(0,dp(48),1.1f); sourceParams.leftMargin=dp(12); sourceHeader.addView(source,sourceParams);
         artwork = new CoverArtwork(this,palette); artwork.setContentDescription("Album artwork");
         artwork.setPresentation(textOnlyArt,compactClock);
         if (!compactClock) artwork.setOnClickListener(v -> cycleAlbumDisplay());
@@ -105,13 +104,16 @@ public class MainActivity extends Activity implements MediaHub.Observer {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,dp(controlSize()),1); lp.setMargins(dp(4),0,dp(4),0); controlsDock.addControl(control,lp);
         }
         previous.setOnClickListener(v -> hub.command(MediaHub.PREVIOUS,hub.source())); toggle.setOnClickListener(v -> hub.command(MediaHub.PLAY,hub.source())); next.setOnClickListener(v -> hub.command(MediaHub.NEXT,hub.source()));
-        FrameLayout player = new FrameLayout(this);
+        LinearLayout player = new LinearLayout(this); player.setOrientation(LinearLayout.VERTICAL);
+        player.addView(sourceHeader, new LinearLayout.LayoutParams(-1,-2));
+        FrameLayout playback = new FrameLayout(this);
         LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL);
         content.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         metadataPanel=metadata; content.addView(metadata,new LinearLayout.LayoutParams(-1,-2));
         content.addView(new View(this),new LinearLayout.LayoutParams(-1,controlsDock.reservedHeight()));
-        player.addView(content,new FrameLayout.LayoutParams(-1,-1));
-        player.addView(controlsDock,new FrameLayout.LayoutParams(-1,-1));
+        playback.addView(content,new FrameLayout.LayoutParams(-1,-1));
+        playback.addView(controlsDock,new FrameLayout.LayoutParams(-1,-1));
+        player.addView(playback,new LinearLayout.LayoutParams(-1,0,1));
         playerPage = player; playerPage.setKeepScreenOn(true);
         pages.addView(playerPage,new FrameLayout.LayoutParams(-1,-1));
         settingsPage = buildSettings(); pages.addView(settingsPage,new FrameLayout.LayoutParams(-1,-1));
@@ -206,7 +208,11 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         settingsVisible = settings; playerPage.setVisibility(settings ? View.GONE : View.VISIBLE); settingsPage.setVisibility(settings ? View.VISIBLE : View.GONE);
         playerTab.setSelected(!settings); settingsTab.setSelected(settings);
         styleTab(playerTab,!settings); styleTab(settingsTab,settings);
-        if (!settings) controlsDock.showTouchHints();
+        if (!settings) showPlayerHints();
+    }
+    private void showPlayerHints() {
+        controlsDock.showTouchHints();
+        sourceHeader.showTouchHint();
     }
     @Override protected void onSaveInstanceState(Bundle state) { state.putInt("ui_process",android.os.Process.myPid()); state.putBoolean("settings_visible",settingsVisible); super.onSaveInstanceState(state); }
     @Override protected void onDestroy() { if (updater != null) updater.close(); super.onDestroy(); }
@@ -225,7 +231,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         hub.observe(this, preferPlaying);
         selectPlayingOnResume = false;
         main.post(tick);
-        if (!settingsVisible) controlsDock.showTouchHints();
+        if (!settingsVisible) showPlayerHints();
     }
     @Override protected void onPause() { returnToPlayer=true; main.removeCallbacks(tick); hub.unobserve(this); super.onPause(); }
     @Override public void changed() {
@@ -250,41 +256,6 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         timing.setText(PlaybackMath.time(position)); totalTime.setText(PlaybackMath.time(duration));
         progress.setProgress(duration > 0 && position >= 0 ? (int)(1000.0 * position / duration) : 0);
         progress.setContentDescription("Elapsed " + PlaybackMath.time(position) + " of " + PlaybackMath.time(duration));
-    }
-    private void enableSourceSwipe() {
-        int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        int swipeDistance = Math.max(dp(28), touchSlop);
-        source.setOnTouchListener(new View.OnTouchListener() {
-            private float downX, downY;
-            private boolean tapCancelled, multiplePointers;
-
-            @Override public boolean onTouch(View view, MotionEvent event) {
-                int action = event.getActionMasked();
-                if (action == MotionEvent.ACTION_DOWN) {
-                    downX = event.getX();
-                    downY = event.getY();
-                    tapCancelled = multiplePointers = false;
-                    return false;
-                }
-                if (action == MotionEvent.ACTION_CANCEL) return false;
-
-                float dx = event.getX() - downX;
-                float dy = event.getY() - downY;
-                if (action == MotionEvent.ACTION_POINTER_DOWN) multiplePointers = true;
-                if (!tapCancelled && (multiplePointers || Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
-                    MotionEvent cancel = MotionEvent.obtain(event);
-                    cancel.setAction(MotionEvent.ACTION_CANCEL);
-                    view.onTouchEvent(cancel);
-                    cancel.recycle();
-                    tapCancelled = true;
-                }
-                if (action == MotionEvent.ACTION_UP && !multiplePointers && Math.abs(dx) >= swipeDistance && Math.abs(dx) > Math.abs(dy)) {
-                    hub.cycleSource(dx < 0 ? 1 : -1);
-                    return true;
-                }
-                return tapCancelled;
-            }
-        });
     }
     private void chooseSource() {
         hub.refresh(); List<String> list = hub.sources();

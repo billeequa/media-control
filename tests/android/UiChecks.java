@@ -68,18 +68,20 @@ public class UiChecks extends Instrumentation {
     }
 
     private void swipeSource(Activity activity, boolean left) throws Exception {
-        View root = ((ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
-        View source = (View) field(activity, "source");
-        Rect sourceBounds = rect(source), rootBounds = rect(root);
-        float centerX = sourceBounds.centerX() - rootBounds.left;
-        float y = sourceBounds.centerY() - rootBounds.top;
+        Rect sourceBounds = rect((View) field(activity, "source"));
         float distance = sourceBounds.width() * (left ? -0.25f : 0.25f);
+        swipe(activity, sourceBounds.centerX() - distance, sourceBounds.centerY(), distance * 2);
+    }
+
+    private void swipe(Activity activity, float startX, float y, float distance) throws Exception {
+        View root = ((ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+        Rect rootBounds = rect(root);
         ui(() -> {
             long time = SystemClock.uptimeMillis();
             int[] actions = {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP};
-            float[] positions = {centerX - distance, centerX, centerX + distance};
             for (int i = 0; i < actions.length; i++) {
-                MotionEvent event = MotionEvent.obtain(time, time + i * 150, actions[i], positions[i], y, 0);
+                float x = startX - rootBounds.left + i * distance / 2;
+                MotionEvent event = MotionEvent.obtain(time, time + i * 150, actions[i], x, y - rootBounds.top, 0);
                 root.dispatchTouchEvent(event);
                 event.recycle();
             }
@@ -96,27 +98,46 @@ public class UiChecks extends Instrumentation {
             ui(() -> paused[0] = TestMediaSource.create(target, TestMediaSource.PAUSED_TRACK, PlaybackState.STATE_PAUSED));
             fixtureState(PlaybackState.STATE_PLAYING);
             Activity player = open();
+            View header = (View) field(player, "sourceHeader");
+            check((Float) field(header, "hintAlpha") > 0, "Opening did not show the header swipe hint");
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
             View source = (View) field(player, "source");
             settle();
             LinearLayout.LayoutParams layout = (LinearLayout.LayoutParams) source.getLayoutParams();
             float density = player.getResources().getDisplayMetrics().density;
             check(source.getHeight() == Math.round(48 * density), "Source pill height changed");
-            check(source.getWidth() > (((View) source.getParent()).getWidth() - layout.leftMargin) / 2,
+            check(source.getWidth() > (header.getWidth() - header.getPaddingLeft() - header.getPaddingRight() - layout.leftMargin) / 2,
                 "Source pill did not get wider");
+            Rect headerBounds = rect(header), pageBounds = rect((View) field(player, "playerPage"));
+            check(headerBounds.left == pageBounds.left && headerBounds.right == pageBounds.right && headerBounds.top == pageBounds.top,
+                "Header does not span the full top of the player");
+            int edgeInset = Math.round(4 * density);
+            float travel = headerBounds.width() * .25f;
 
-            swipeSource(player, true);
+            swipe(player, headerBounds.left + edgeInset, headerBounds.centerY(), travel);
             requireTrack(player, TestMediaSource.PAUSED_TRACK);
-            swipeSource(player, false);
+            swipe(player, headerBounds.left + travel, headerBounds.centerY(), travel);
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
-            swipeSource(player, false);
+            swipe(player, headerBounds.right - edgeInset, headerBounds.centerY(), -travel);
             requireTrack(player, TestMediaSource.PAUSED_TRACK);
             swipeSource(player, true);
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
-            swipeSource(player, true);
+            swipe(player, headerBounds.centerX(), headerBounds.top + edgeInset, -travel);
+            requireTrack(player, TestMediaSource.PAUSED_TRACK);
+            swipe(player, headerBounds.centerX(), headerBounds.bottom + edgeInset, -travel);
             requireTrack(player, TestMediaSource.PAUSED_TRACK);
             settle();
             check(player.hasWindowFocus(), "Swiping opened the source picker");
+            View root = ((ViewGroup) player.findViewById(android.R.id.content)).getChildAt(0);
+            Rect rootBounds = rect(root), sourceBounds = rect(source);
+            tap(root, sourceBounds.centerX() - rootBounds.left, sourceBounds.centerY() - rootBounds.top);
+            check(!player.hasWindowFocus(), "Tapping the source pill did not open the picker");
+            shell("input keyevent KEYCODE_BACK");
+            settle();
+            for (int attempt = 0; attempt < 20 && (Float) field(header, "hintAlpha") > 0; attempt++) {
+                Thread.sleep(100);
+            }
+            check((Float) field(header, "hintAlpha") == 0, "The header swipe hint did not fade out");
 
             MediaSessionManager manager = target.getSystemService(MediaSessionManager.class);
             MediaController playing = null;

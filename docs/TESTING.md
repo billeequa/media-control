@@ -85,6 +85,14 @@ directions, and selection of the playing source on launch and after returning
 from Home. It verifies both sessions' playback states and checks whether either
 received a transport command during swipes.
 
+## Version 0.9.1 header swipe checks
+
+Instrumentation checks that the swipe area spans the Player header, from the
+left edge and heading to the source pill and right edge. It checks a swipe
+starting in the top padding, verifies that a swipe below the row leaves the
+source unchanged, and checks the opening hint and its fade. The source pill
+still opens the picker when tapped.
+
 ## Real-device acceptance
 
 The user confirmed earlier versions work with foobar2000 on their phone. This
