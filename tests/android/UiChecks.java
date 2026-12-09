@@ -54,6 +54,24 @@ public class UiChecks extends Instrumentation {
         }
     }
 
+    private Activity reopenFromHome() throws Exception {
+        shell("input keyevent KEYCODE_HOME");
+        for (int attempt = 0; attempt < 30 && foregroundActivity != null; attempt++) {
+            Thread.sleep(100);
+        }
+        check(foregroundActivity == null, "Home did not pause the player activity");
+        int launchFlags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED;
+        shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+            + " -f " + launchFlags + " -n com.jack.bigphoneplayer/.MainActivity");
+        for (int attempt = 0; attempt < 30 && foregroundActivity == null; attempt++) {
+            Thread.sleep(100);
+        }
+        Activity player = foregroundActivity;
+        check(player != null, "Launcher did not bring the player to the foreground");
+        settle();
+        return player;
+    }
+
     private void fixtureState(int state) throws Exception {
         shell("am broadcast --include-stopped-packages -n com.jack.bigphoneplayer.uitest/.TestMediaSource --ei state " + state);
     }
@@ -154,18 +172,7 @@ public class UiChecks extends Instrumentation {
             check(playing.getExtras() == null && paused[0].getController().getExtras() == null,
                 "Swiping sent a playback command");
 
-            shell("input keyevent KEYCODE_HOME");
-            settle();
-            check(foregroundActivity == null, "Home did not pause the player activity");
-            int launchFlags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED;
-            shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
-                + " -f " + launchFlags + " -n com.jack.bigphoneplayer/.MainActivity");
-            for (int attempt = 0; attempt < 20 && foregroundActivity == null; attempt++) {
-                waitForIdleSync();
-                Thread.sleep(100);
-            }
-            player = foregroundActivity;
-            check(player != null, "Launcher did not bring the player to the foreground");
+            player = reopenFromHome();
             check(playing.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
                 "The playing fixture stopped while the player was in the background");
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
@@ -294,8 +301,7 @@ public class UiChecks extends Instrumentation {
             final Activity reopen=a;
             ui(()->{try{showTab.invoke(reopen,true);}catch(Exception e){throw new RuntimeException(e);}});settle();
             check((Boolean)field(a,"settingsVisible"),"Could not open Settings before reopening test");
-            sendKeyDownUpSync(KeyEvent.KEYCODE_HOME);settle();
-            getTargetContext().startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName("com.jack.bigphoneplayer","com.jack.bigphoneplayer.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));settle();
+            a = reopenFromHome();
             check(!(Boolean)field(a,"settingsVisible")&&((View)field(a,"playerPage")).getVisibility()==View.VISIBLE,"Reopening app did not return to Player");
             getTargetContext().getSharedPreferences("appearance",0).edit().putBoolean("grayscale_art",true).putBoolean("text_only_art",true).putBoolean("compact_clock",true).commit();
             final Activity beforeCompact=a;ui(beforeCompact::finish);settle();a=open();settle();
