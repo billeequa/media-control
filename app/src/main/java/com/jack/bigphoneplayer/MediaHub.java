@@ -89,14 +89,22 @@ final class MediaHub {
         main.removeCallbacks(notificationTick);
         for (Observer observer : new ArrayList<>(observers)) observer.changed();
     }
-    void observe(Observer observer) { observers.add(observer); refresh(); }
+    void observe(Observer observer, boolean preferPlaying) {
+        observers.add(observer);
+        refresh(preferPlaying);
+    }
     void unobserve(Observer observer) { observers.remove(observer); }
-    void refresh() {
+    void refresh() { refresh(false); }
+    private void refresh(boolean preferPlaying) {
         if (!hasAccess()) { disconnect(); return; }
-        try { setSessions(manager.getActiveSessions(listener)); }
+        try { setSessions(manager.getActiveSessions(listener), preferPlaying); }
         catch (SecurityException exception) { disconnect(); }
     }
-    List<MediaController> sources() { return new ArrayList<>(sessions); }
+    List<String> sources() {
+        Set<String> packages = new TreeSet<>();
+        for (MediaController session : sessions) packages.add(session.getPackageName());
+        return new ArrayList<>(packages);
+    }
     String label(String packageName) {
         if (packageName == null) return "Choose a music app";
         try { return context.getPackageManager().getApplicationLabel(context.getPackageManager().getApplicationInfo(packageName, 0)).toString(); }
@@ -106,23 +114,39 @@ final class MediaHub {
     String sourceLabel() { return label(preferred); }
     void select(String packageName) {
         previousPress.reset();
-        preferred = packageName;
-        preferences.edit().putString("source", preferred).apply();
+        rememberSource(packageName);
         refresh();
     }
-    private void setSessions(List<MediaController> incoming) {
+    void cycleSource(int direction) {
+        List<String> packages = sources();
+        if (packages.isEmpty()) return;
+        int current = packages.indexOf(preferred);
+        if (current < 0 && direction < 0) current = 0;
+        String target = packages.get(Math.floorMod(current + direction, packages.size()));
+        if (!target.equals(preferred)) select(target);
+    }
+    private void rememberSource(String packageName) {
+        if (Objects.equals(preferred, packageName)) return;
+        preferred = packageName;
+        preferences.edit().putString("source", preferred).apply();
+    }
+    private void setSessions(List<MediaController> incoming) { setSessions(incoming, false); }
+    private void setSessions(List<MediaController> incoming, boolean preferPlaying) {
         sessions = incoming == null ? new ArrayList<>() : new ArrayList<>(incoming);
         MediaController selected = null;
-        // Once chosen, stay on this source even if a video/browser starts playing.
-        if (preferred != null) {
-            for (MediaController item : sessions) if (preferred.equals(item.getPackageName())) {
-                if (selected == null || playing(item)) selected = item;
+        if (preferPlaying || preferred == null) {
+            for (MediaController item : sessions) {
+                if (playing(item)) { selected = item; break; }
             }
-        } else if (!sessions.isEmpty()) {
-            selected = sessions.get(0);
-            for (MediaController item : sessions) if (playing(item)) { selected = item; break; }
-            preferred = selected.getPackageName();
-            preferences.edit().putString("source", preferred).apply();
+            if (selected == null && preferred == null && !sessions.isEmpty()) selected = sessions.get(0);
+            if (selected != null) rememberSource(selected.getPackageName());
+        }
+        // Keep the displayed app selected between openings and user gestures.
+        if (selected == null && preferred != null) {
+            for (MediaController item : sessions) if (preferred.equals(item.getPackageName())) {
+                if (selected == null) selected = item;
+                if (playing(item)) { selected = item; break; }
+            }
         }
         if (controller == null || selected == null || !controller.getSessionToken().equals(selected.getSessionToken())) {
             detach(); controller = selected;

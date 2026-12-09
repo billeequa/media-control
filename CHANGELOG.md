@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Show a currently playing media app when Big Phone Player opens or returns to the foreground.
+- Widen the source pill. Swipe left or right to cycle through available media apps,
+  wrapping at either end while current playback continues.
+
 ## 0.8.0
 
 - Keep text-only and compact album labels visible while the source buffers.

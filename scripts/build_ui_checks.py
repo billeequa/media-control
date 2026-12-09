@@ -15,7 +15,7 @@ if work.exists():shutil.rmtree(work)
 for name in ['classes','dex']:(work/name).mkdir(parents=True)
 run(tools/'aapt2','link','-I',platform,'--manifest',ROOT/'tests/android/AndroidManifest.xml','-o',work/'unsigned.apk')
 compiler=[shutil.which('javac')] if shutil.which('javac') else ['java','com.sun.tools.javac.Main']
-run(*compiler,'--release','17','-classpath',platform,'-d',work/'classes',ROOT/'tests/android/UiChecks.java')
+run(*compiler,'--release','17','-classpath',platform,'-d',work/'classes',*sorted((ROOT/'tests/android').glob('*.java')))
 with zipfile.ZipFile(work/'classes.jar','w') as archive:
     for path in (work/'classes').rglob('*.class'):archive.write(path,path.relative_to(work/'classes'))
 run('java','-cp',tools/'lib/d8.jar','com.android.tools.r8.D8','--min-api','26','--lib',platform,'--output',work/'dex',work/'classes.jar')

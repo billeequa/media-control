@@ -35,7 +35,8 @@ bash scripts/run_ui_checks.sh
 Set `UPDATE_KEYSTORE_PATH` if the key is elsewhere. The script has a three-minute
 instrumentation timeout and treats a missing success marker as failure, since
 Android can return exit code zero for an instrumentation failure. Do not run these
-checks on a personal phone: they change theme preferences and activity state.
+checks on a personal phone. They change theme preferences, activity state, and
+notification listener access.
 
 ## Version 0.5.0 status and coverage
 
@@ -75,6 +76,15 @@ hierarchy, unchanged horizontal gaps, page-boundary clamping before both tabs,
 Settings tap routing, fading hints and persistence/backgrounds of all ten themes.
 It does not simulate a real music app's media session or updater installation.
 
+## Version 0.9.0 source selection checks
+
+The Android instrumentation publishes two test media sessions in separate app
+packages, one playing and one paused. It checks the source pill's width and
+height, horizontal swipes through the player hierarchy, wrapping in both
+directions, and selection of the playing source on launch and after returning
+from Home. It verifies both sessions' playback states and checks whether either
+received a transport command during swipes.
+
 ## Real-device acceptance
 
 The user confirmed earlier versions work with foobar2000 on their phone. This
@@ -99,8 +109,10 @@ cannot establish Spotify, Pandora, Bandcamp or OEM lock-screen behavior.
 6. Select each theme and reopen the app. Check controls, settings, dialogs, loading
    placeholder and system bars. Launcher stays navy/green; notification icon is
    a separate white silhouette.
-7. Test two active sources, pinned source choice, missing capabilities, revoked
-   access and a stopped source. Stale notification actions must not control a
+7. Open with two active sources and one playing. Swipe through both ends of the
+   source list without interrupting the audio, then leave the paused source on
+   screen and reopen the app. Test missing capabilities, revoked access, and a
+   stopped source. Stale notification actions must not control a
    newly selected source. Pause at least ten seconds: elapsed time must stay still.
 8. Test notification controls with the app open/backgrounded/swiped away and the
    screen locked. Android/OEM policy controls visibility and collapsed actions;

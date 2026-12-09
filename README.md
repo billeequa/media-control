@@ -6,8 +6,11 @@ A simple Android remote for the music app already playing on your phone.
 shows a centered album cover at 80% of the screen width, title, artist and
 progress, with three large rounded, symbol-only buttons:
 previous, play/pause, and next. One Previous press restarts the track; a second
-press within three seconds goes to the previous track when supported. It remembers your selected source
-instead of switching to a browser or another app when that app makes sound.
+press within three seconds goes to the previous track when supported. Opening
+the app shows a currently playing media source if one is available. Swipe left
+or right on the source pill to display the next or previous available app. The
+list wraps at both ends and your current audio keeps playing. Tap the pill to
+pick an app directly.
 
 The **Settings** tab has **Compact**, **Large**, and **Extra large** player sizes.
 Your choice is saved. Theme options are **Classic Green**, **AMOLED**, **Midnight**,
@@ -76,8 +79,8 @@ has actually been tested.
 4. If Android blocks notification access as a restricted setting after APK
    installation, open Settings → Apps → Big Phone Player → ⋮ → Allow restricted
    settings, authenticate, then return to enable media access.
-5. Start music in your source app and return. Use the source button to choose
-   between active apps.
+5. Start music in your source app and return. Use the source pill to browse or
+   choose between active apps.
 
 The app adds a notification with supported transport buttons. You can use it
 from the notification shade and, where your phone permits, the lock screen.

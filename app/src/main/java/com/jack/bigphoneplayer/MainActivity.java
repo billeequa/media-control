@@ -7,7 +7,6 @@ import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.media.session.*;
-import android.media.session.MediaController;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -30,6 +29,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
     private View playerPage, settingsPage;
     private Button playerTab, settingsTab;
     private boolean settingsVisible,returnToPlayer;
+    private boolean selectPlayingOnResume;
     private AppUpdater updater;
     private int displaySize;
     private int titleSize() { return new int[]{26,32,38}[displaySize]; }
@@ -49,7 +49,9 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         if (Build.VERSION.SDK_INT>=27 && !palette.dark) barFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         getWindow().getDecorView().setSystemUiVisibility(barFlags);
         displaySize = Math.max(0, Math.min(2, getPreferences(MODE_PRIVATE).getInt("display_size", 1)));
-        settingsVisible = state != null && state.getInt("ui_process",-1)==android.os.Process.myPid() && state.getBoolean("settings_visible");
+        boolean recreated = state != null && state.getInt("ui_process",-1)==android.os.Process.myPid();
+        settingsVisible = recreated && state.getBoolean("settings_visible");
+        selectPlayingOnResume = !recreated;
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(palette.background);
         FrameLayout pages = new FrameLayout(this);
         root.addView(pages, new LinearLayout.LayoutParams(-1,0,1));
@@ -67,10 +69,11 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
         TextView heading = text("BIG PHONE PLAYER",18,palette.text); heading.setLetterSpacing(.07f); heading.setSingleLine(true); heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heading.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1.3f));
+        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         source = button("Choose app  ▾",palette.text,palette.panel); source.setTextSize(19); source.setMaxLines(1); source.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        source.setMinWidth(0); source.setMinimumWidth(0); source.setContentDescription("Choose music app"); source.setOnClickListener(v -> chooseSource());
-        LinearLayout.LayoutParams sourceParams = new LinearLayout.LayoutParams(0,dp(48),1); sourceParams.leftMargin=dp(12); header.addView(source,sourceParams);
+        source.setMinWidth(0); source.setMinimumWidth(0); source.setOnClickListener(v -> chooseSource());
+        enableSourceSwipe();
+        LinearLayout.LayoutParams sourceParams = new LinearLayout.LayoutParams(0,dp(48),1.1f); sourceParams.leftMargin=dp(12); header.addView(source,sourceParams);
         body.addView(header,params(-1,-2,0));
         artwork = new CoverArtwork(this,palette); artwork.setContentDescription("Album artwork");
         artwork.setPresentation(textOnlyArt,compactClock);
@@ -208,15 +211,31 @@ public class MainActivity extends Activity implements MediaHub.Observer {
     @Override protected void onSaveInstanceState(Bundle state) { state.putInt("ui_process",android.os.Process.myPid()); state.putBoolean("settings_visible",settingsVisible); super.onSaveInstanceState(state); }
     @Override protected void onDestroy() { if (updater != null) updater.close(); super.onDestroy(); }
     @Override protected void onRestart() { super.onRestart(); showTab(false); }
-    @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); showTab(false); }
-    @Override protected void onResume() { super.onResume(); if (returnToPlayer) showTab(false); returnToPlayer=false; hub.observe(this); main.post(tick); if (!settingsVisible) controlsDock.showTouchHints(); }
+    @Override protected void onStop() { selectPlayingOnResume = true; super.onStop(); }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        selectPlayingOnResume = true;
+        showTab(false);
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        if (returnToPlayer) showTab(false);
+        returnToPlayer = false;
+        hub.observe(this, selectPlayingOnResume);
+        selectPlayingOnResume = false;
+        main.post(tick);
+        if (!settingsVisible) controlsDock.showTouchHints();
+    }
     @Override protected void onPause() { returnToPlayer=true; main.removeCallbacks(tick); hub.unobserve(this); super.onPause(); }
     @Override public void changed() {
         boolean available=hub.available();
         title.setText(available ? hub.title() : ""); artist.setText(available ? hub.artist() : "");
         metadataPanel.setVisibility(available ? View.VISIBLE : View.INVISIBLE);
         title.setVisibility(compactClock ? View.GONE : View.VISIBLE); artist.setVisibility(compactClock ? View.GONE : View.VISIBLE);
-        source.setText((hub.source()==null ? "Choose app" : hub.sourceLabel()) + "  ▾");
+        String sourceLabel = hub.source() == null ? null : hub.sourceLabel();
+        source.setText((sourceLabel == null ? "Choose app" : sourceLabel) + "  ▾");
+        source.setContentDescription(sourceLabel == null ? "Choose media app" : "Choose media app. Showing " + sourceLabel);
         PlaybackState playbackState=hub.state();
         int playback=playbackState==null ? PlaybackState.STATE_NONE : playbackState.getState();
         artwork.showContent(hub.art(),(playback==PlaybackState.STATE_BUFFERING || playback==PlaybackState.STATE_CONNECTING) && !hub.preloadedArtReady(),available,hub.artist(),hub.album(),hub.title());
@@ -232,13 +251,48 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         progress.setProgress(duration > 0 && position >= 0 ? (int)(1000.0 * position / duration) : 0);
         progress.setContentDescription("Elapsed " + PlaybackMath.time(position) + " of " + PlaybackMath.time(duration));
     }
+    private void enableSourceSwipe() {
+        int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        int swipeDistance = Math.max(dp(28), touchSlop);
+        source.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+            private boolean tapCancelled, multiplePointers;
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = event.getX();
+                    downY = event.getY();
+                    tapCancelled = multiplePointers = false;
+                    return false;
+                }
+                if (action == MotionEvent.ACTION_CANCEL) return false;
+
+                float dx = event.getX() - downX;
+                float dy = event.getY() - downY;
+                if (action == MotionEvent.ACTION_POINTER_DOWN) multiplePointers = true;
+                if (!tapCancelled && (multiplePointers || Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    view.onTouchEvent(cancel);
+                    cancel.recycle();
+                    tapCancelled = true;
+                }
+                if (action == MotionEvent.ACTION_UP && !multiplePointers && Math.abs(dx) >= swipeDistance && Math.abs(dx) > Math.abs(dy)) {
+                    hub.cycleSource(dx < 0 ? 1 : -1);
+                    return true;
+                }
+                return tapCancelled;
+            }
+        });
+    }
     private void chooseSource() {
-        hub.refresh(); java.util.List<MediaController> list = hub.sources();
+        hub.refresh(); List<String> list = hub.sources();
         if (!hub.hasAccess()) { explainAccess(); return; }
         if (list.isEmpty()) { new AlertDialog.Builder(this).setTitle("No music app available").setMessage("Start a song in foobar2000 or another music app, then return here. Media access must be enabled.").setPositiveButton("OK",null).show(); return; }
         String[] labels = new String[list.size()];
-        for (int i=0;i<list.size();i++) labels[i] = hub.label(list.get(i).getPackageName());
-        new AlertDialog.Builder(this).setTitle("Control which app?").setItems(labels,(d,i)->hub.select(list.get(i).getPackageName())).setNegativeButton("Cancel",null).show();
+        for (int i=0;i<list.size();i++) labels[i] = hub.label(list.get(i));
+        new AlertDialog.Builder(this).setTitle("Control which app?").setItems(labels,(d,i)->hub.select(list.get(i))).setNegativeButton("Cancel",null).show();
     }
     private void explainAccess() {
         new AlertDialog.Builder(this).setTitle("Connect to your music app")

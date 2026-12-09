@@ -14,9 +14,12 @@ listener. Commands must respect the source's advertised capabilities. Previous i
 seeks to zero on one press, then skips to the previous track on a second press
 within three seconds of the same track/session. If seeking is unsupported, Previous
 sends the previous-track command directly when supported. Respect capabilities
-and reset the double-press state when changing source/session or tapping Next. Keep the selected source pinned until
-the user changes it, and do not redirect stale notification actions to another
-source. Notification access is broad: explain it before opening settings, and
+and reset the double-press state when changing source/session or tapping Next.
+On opening or returning to the app, display a currently playing session when
+available. Keep the source pinned during the visit until the user selects another
+app. A left/right swipe on the source picker cycles through active apps and wraps.
+Source changes never send playback commands. Do not redirect stale notification
+actions to another source. Notification access is broad: explain it before opening settings, and
 do not inspect or store notification contents.
 
 Build with JDK 17, Android SDK 35 and the checked-in Gradle wrapper. Run

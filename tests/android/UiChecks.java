@@ -4,6 +4,10 @@ import android.animation.ValueAnimator;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.ColorDrawable;
+import android.media.session.MediaController;
+import android.media.session.MediaSession;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -30,6 +34,108 @@ public class UiChecks extends Instrumentation {
             root.dispatchTouchEvent(down);root.dispatchTouchEvent(up);down.recycle();up.recycle();
         }});settle();
     }
+    private void shell(String command) throws Exception {
+        try (ParcelFileDescriptor.AutoCloseInputStream output = new ParcelFileDescriptor.AutoCloseInputStream(
+                 getUiAutomation().executeShellCommand(command))) {
+            byte[] buffer = new byte[1024];
+            while (output.read(buffer) != -1) { /* Wait for the command to finish. */ }
+        }
+    }
+
+    private void fixtureState(int state) throws Exception {
+        shell("am broadcast --include-stopped-packages -n com.jack.bigphoneplayer.uitest/.TestMediaSource --ei state " + state);
+    }
+
+    private void requireTrack(Activity activity, String expected) throws Exception {
+        TextView track = (TextView) field(activity, "title");
+        for (int attempt = 0; attempt < 20 && !expected.contentEquals(track.getText()); attempt++) {
+            waitForIdleSync();
+            Thread.sleep(100);
+        }
+        check(expected.contentEquals(track.getText()), "Expected " + expected + ", saw " + track.getText());
+    }
+
+    private void swipeSource(Activity activity, boolean left) throws Exception {
+        View root = ((ViewGroup) activity.findViewById(android.R.id.content)).getChildAt(0);
+        View source = (View) field(activity, "source");
+        Rect sourceBounds = rect(source), rootBounds = rect(root);
+        float centerX = sourceBounds.centerX() - rootBounds.left;
+        float y = sourceBounds.centerY() - rootBounds.top;
+        float distance = sourceBounds.width() * (left ? -0.25f : 0.25f);
+        ui(() -> {
+            long time = SystemClock.uptimeMillis();
+            int[] actions = {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP};
+            float[] positions = {centerX - distance, centerX, centerX + distance};
+            for (int i = 0; i < actions.length; i++) {
+                MotionEvent event = MotionEvent.obtain(time, time + i * 150, actions[i], positions[i], y, 0);
+                root.dispatchTouchEvent(event);
+                event.recycle();
+            }
+        });
+    }
+
+    private void verifySourceSelection(Activity previousActivity) throws Exception {
+        Context target = getTargetContext();
+        ComponentName listener = new ComponentName(target, "com.jack.bigphoneplayer.MediaListener");
+        ui(previousActivity::finish);
+        shell("cmd notification allow_listener " + listener.flattenToString());
+        MediaSession[] paused = new MediaSession[1];
+        try {
+            ui(() -> paused[0] = TestMediaSource.create(target, TestMediaSource.PAUSED_TRACK, PlaybackState.STATE_PAUSED));
+            fixtureState(PlaybackState.STATE_PLAYING);
+            Activity player = open();
+            requireTrack(player, TestMediaSource.PLAYING_TRACK);
+            View source = (View) field(player, "source");
+            settle();
+            LinearLayout.LayoutParams layout = (LinearLayout.LayoutParams) source.getLayoutParams();
+            float density = player.getResources().getDisplayMetrics().density;
+            check(source.getHeight() == Math.round(48 * density), "Source pill height changed");
+            check(source.getWidth() > (((View) source.getParent()).getWidth() - layout.leftMargin) / 2,
+                "Source pill did not get wider");
+
+            swipeSource(player, true);
+            requireTrack(player, TestMediaSource.PAUSED_TRACK);
+            swipeSource(player, false);
+            requireTrack(player, TestMediaSource.PLAYING_TRACK);
+            swipeSource(player, false);
+            requireTrack(player, TestMediaSource.PAUSED_TRACK);
+            swipeSource(player, true);
+            requireTrack(player, TestMediaSource.PLAYING_TRACK);
+            swipeSource(player, true);
+            requireTrack(player, TestMediaSource.PAUSED_TRACK);
+            settle();
+            check(player.hasWindowFocus(), "Swiping opened the source picker");
+
+            MediaSessionManager manager = target.getSystemService(MediaSessionManager.class);
+            MediaController playing = null;
+            for (MediaController controller : manager.getActiveSessions(listener)) {
+                if (controller.getPackageName().equals(getContext().getPackageName())) playing = controller;
+            }
+            check(playing != null && playing.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
+                "Swiping interrupted the playing source");
+            check(paused[0].getController().getPlaybackState().getState() == PlaybackState.STATE_PAUSED,
+                "Swiping started the paused source");
+            check(playing.getExtras() == null && paused[0].getController().getExtras() == null,
+                "Swiping sent a playback command");
+
+            sendKeyDownUpSync(KeyEvent.KEYCODE_HOME);
+            settle();
+            target.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(target.getPackageName(), "com.jack.bigphoneplayer.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            requireTrack(player, TestMediaSource.PLAYING_TRACK);
+
+            swipeSource(player, true);
+            requireTrack(player, TestMediaSource.PAUSED_TRACK);
+            ui(player::finish);
+            requireTrack(open(), TestMediaSource.PLAYING_TRACK);
+        } finally {
+            if (paused[0] != null) ui(paused[0]::release);
+            fixtureState(PlaybackState.STATE_NONE);
+            shell("cmd notification disallow_listener " + listener.flattenToString());
+        }
+    }
+
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
     @Override public void onStart() {
         Bundle result=new Bundle();
@@ -192,6 +298,7 @@ public class UiChecks extends Instrumentation {
                 View themedRoot=((ViewGroup)a.findViewById(android.R.id.content)).getChildAt(0);
                 check(((ColorDrawable)themedRoot.getBackground()).getColor()==backgrounds[i-1],"Theme background not applied");
             }
+            verifySourceSelection(a);
             result.putString("ui_checks","passed");result.putInt("checks",checks);finish(Activity.RESULT_OK,result);
         } catch(Throwable t) { result.putString("ui_checks","FAILED");result.putString("failure",android.util.Log.getStackTraceString(t));result.putInt("checks",checks);finish(Activity.RESULT_CANCELED,result); }
     }
