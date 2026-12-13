@@ -180,12 +180,49 @@ public class UiChecks extends Instrumentation {
             swipeSource(player, true);
             requireTrack(player, TestMediaSource.PAUSED_TRACK);
             ui(player::finish);
-            requireTrack(open(), TestMediaSource.PLAYING_TRACK);
+            Activity reopened = open();
+            requireTrack(reopened, TestMediaSource.PLAYING_TRACK);
+            verifyWiredProtection(reopened, playing);
         } finally {
             if (paused[0] != null) ui(paused[0]::release);
             fixtureState(PlaybackState.STATE_NONE);
             shell("cmd notification disallow_listener " + listener.flattenToString());
         }
+    }
+
+    private void verifyWiredProtection(Activity activity, MediaController source) throws Exception {
+        Object monitor = field(field(activity, "hub"), "wired");
+        Method loss = monitor.getClass().getDeclaredMethod("lost", String.class);
+        Method record = monitor.getClass().getDeclaredMethod("record", boolean.class);
+        Method stop = monitor.getClass().getDeclaredMethod("stopRecording");
+        for (Method action : new Method[]{loss, record, stop}) action.setAccessible(true);
+        // Simulate the route edge only. Commands and callbacks use a real media session.
+        ui(() -> {
+            try {
+                record.invoke(monitor, true);
+                loss.invoke(monitor, "test loss");
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        settle();
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
+            "Diagnostic bypass sent Pause");
+        ui(() -> {
+            try {
+                stop.invoke(monitor);
+                loss.invoke(monitor, "test loss");
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        settle();
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PAUSED,
+            "Route loss did not pause the fixture");
+        fixtureState(PlaybackState.STATE_PLAYING);
+        settle();
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PAUSED,
+            "An external restart escaped the guard");
+        ui(() -> ((View)uncheckedField(activity, "toggle")).performClick());
+        settle();
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
+            "Explicit Play did not override protection");
     }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }

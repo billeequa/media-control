@@ -12,6 +12,7 @@ import android.provider.Settings;
 import java.util.*;
 
 final class MediaHub {
+    static final String PAUSE = "com.jack.bigphoneplayer.PAUSE";
     static final String PLAY = "com.jack.bigphoneplayer.PLAY";
     static final String PREVIOUS = "com.jack.bigphoneplayer.PREVIOUS";
     // Keep old notifications from the previous APK functional during an update.
@@ -25,6 +26,7 @@ final class MediaHub {
     }
     interface Observer { void changed(); }
     private final Context context;
+    final WiredMonitor wired;
     private final MediaSessionManager manager;
     private final NotificationManager notifications;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -57,6 +59,7 @@ final class MediaHub {
         notifications = context.getSystemService(NotificationManager.class);
         listener = new ComponentName(context, MediaListener.class);
         preferences = context.getSharedPreferences("controller", Context.MODE_PRIVATE);
+        wired = new WiredMonitor(context, main, preferences);
         preferred = preferences.getString("source", null);
         NotificationChannel channel = new NotificationChannel("controls", "Playback controls", NotificationManager.IMPORTANCE_LOW);
         channel.setDescription("Buttons for your selected music app");
@@ -77,12 +80,14 @@ final class MediaHub {
             try {
                 manager.addOnActiveSessionsChangedListener(sessionsChanged, listener, main);
                 connected = true;
+                wired.connect();
             } catch (SecurityException exception) { disconnect(); return; }
         }
         refresh();
     }
     void disconnect() {
         if (connected) manager.removeOnActiveSessionsChangedListener(sessionsChanged);
+        wired.disconnect();
         connected = false;
         detach(); sessions = new ArrayList<>();
         notifications.cancel(NOTICE);
@@ -133,6 +138,7 @@ final class MediaHub {
     private void setSessions(List<MediaController> incoming) { setSessions(incoming, false); }
     private void setSessions(List<MediaController> incoming, boolean preferPlaying) {
         sessions = incoming == null ? new ArrayList<>() : new ArrayList<>(incoming);
+        wired.sessions(sessions);
         MediaController selected = null;
         if (preferPlaying || preferred == null) {
             for (MediaController item : sessions) {
@@ -229,9 +235,12 @@ final class MediaHub {
         if (controller == null || expectedSource == null || !expectedSource.equals(controller.getPackageName())) return;
         MediaController.TransportControls transport = controller.getTransportControls();
         try {
-            if (PLAY.equals(action) && canToggle()) {
-                if (supports(playing() ? PlaybackState.ACTION_PAUSE : PlaybackState.ACTION_PLAY)) {
-                    if (playing()) transport.pause(); else transport.play();
+            if ((PLAY.equals(action) || PAUSE.equals(action)) && canToggle()) {
+                boolean pause = PAUSE.equals(action);
+                if (pause != playing()) return;
+                wired.command(expectedSource, pause ? "Pause" : "Play");
+                if (supports(pause ? PlaybackState.ACTION_PAUSE : PlaybackState.ACTION_PLAY)) {
+                    if (pause) transport.pause(); else transport.play();
                 } else {
                     // Some apps advertise only the media-button toggle action.
                     controller.dispatchMediaButtonEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
@@ -279,7 +288,8 @@ final class MediaHub {
         boolean hideCover=appearance.getBoolean("text_only_art",false) || appearance.getBoolean("compact_clock",false);
         Bitmap artwork = hideCover ? null : art(); if (artwork != null) builder.setLargeIcon(artwork);
         if (canPrevious()) builder.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Previous", action(PREVIOUS, 1)).build());
-        if (canToggle()) builder.addAction(new Notification.Action.Builder(playing() ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, playing() ? "Pause" : "Play", action(PLAY, 2)).build());
+        boolean pause = playing();
+        if (canToggle()) builder.addAction(new Notification.Action.Builder(pause ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, pause ? "Pause" : "Play", action(pause ? PAUSE : PLAY, 2)).build());
         if (supports(PlaybackState.ACTION_SKIP_TO_NEXT)) builder.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", action(NEXT, 3)).build());
         if (duration() > 0 && position() >= 0) builder.setProgress(1000, (int)(1000.0 * position() / duration()), false);
         try { notifications.notify(NOTICE, builder.build()); } catch (SecurityException ignored) { }

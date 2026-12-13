@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- Pause on wired loss, suppress restarts and guard against speaker playback.
+- Add copyable AUX diagnostics with a temporary bypass for comparison.
+
 ## 0.9.1
 
 - Swipe anywhere across the top row to browse sources. A brief outline shows

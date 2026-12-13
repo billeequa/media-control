@@ -149,3 +149,23 @@ ANDROID_HOME=/path/to/android-sdk python3 scripts/build_apk.py
 
 This fallback builds and verifies an APK, but does not run Android Lint.
 See [testing notes](docs/TESTING.md) for verification status and the device checklist.
+
+### Wired playback protection
+
+Both switches start on. With notification access connected, a wired loss,
+headset reclassification or noisy warning while plugged in requests Pause
+for active local players supporting it. The timer suppresses restarts for
+15 seconds including a three-second debounce. The speaker guard continues
+while unplugged. Play in Big Phone Player or its notification overrides
+both. External Play works after stable wired reconnection and timer expiry.
+
+Jack presence approximates routing. A Bluetooth restart after AUX loss may
+also be paused. Hardware and Spotify buttons can look like automatic playback.
+The app never mutes the system. A brief burst is possible. The guard needs
+Android events and player cooperation and resets on process death.
+
+Settings → AUX diagnostics shows elapsed milliseconds, app packages, playback
+states, jack events and Pause requests. Record with settings or select Test
+without protection to bypass both guards. Stop, close or wait two minutes
+to exit test mode. The last 160 events stay in memory until the next run
+or process exit. Copy log or take a screenshot. No track or notification text.

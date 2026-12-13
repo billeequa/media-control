@@ -32,6 +32,8 @@ public class MainActivity extends Activity implements MediaHub.Observer {
     private boolean settingsVisible,returnToPlayer;
     private boolean selectPlayingOnResume;
     private AppUpdater updater;
+    private AlertDialog diagnosticsDialog;
+    private boolean showingPause;
     private int displaySize;
     private int titleSize() { return new int[]{26,32,38}[displaySize]; }
     private int controlSize() { return new int[]{92,112,144}[displaySize]; }
@@ -103,7 +105,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         for (Button control : new Button[]{previous,toggle,next}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,dp(controlSize()),1); lp.setMargins(dp(4),0,dp(4),0); controlsDock.addControl(control,lp);
         }
-        previous.setOnClickListener(v -> hub.command(MediaHub.PREVIOUS,hub.source())); toggle.setOnClickListener(v -> hub.command(MediaHub.PLAY,hub.source())); next.setOnClickListener(v -> hub.command(MediaHub.NEXT,hub.source()));
+        previous.setOnClickListener(v -> hub.command(MediaHub.PREVIOUS,hub.source())); toggle.setOnClickListener(v -> hub.command(showingPause ? MediaHub.PAUSE : MediaHub.PLAY,hub.source())); next.setOnClickListener(v -> hub.command(MediaHub.NEXT,hub.source()));
         LinearLayout player = new LinearLayout(this); player.setOrientation(LinearLayout.VERTICAL);
         player.addView(sourceHeader, new LinearLayout.LayoutParams(-1,-2));
         FrameLayout playback = new FrameLayout(this);
@@ -182,6 +184,14 @@ public class MainActivity extends Activity implements MediaHub.Observer {
             }
         });
         body.addView(themes,params(-1,-2,8));
+        body.addView(text("Wired playback protection",21,palette.text),params(-1,-2,32));
+        protectionSwitch(body,"Pause on AUX disconnect",WiredMonitor.TEMP,
+            "Pause immediately and stop restarts for 15 seconds after jack changes.");
+        protectionSwitch(body,"Prevent speaker playback",WiredMonitor.STRICT,
+            "After AUX loss, keep pausing the same app until you press Play here or resume with a stable wired connection. External buttons may be blocked. A brief sound can get through.");
+        Button diagnostics = button("AUX diagnostics",palette.text,palette.panel);
+        diagnostics.setOnClickListener(v -> showDiagnostics());
+        body.addView(diagnostics,params(-1,56,12));
         body.addView(text("Updates",21,palette.text),params(-1,-2,32));
         String version = "";
         try { version = getPackageManager().getPackageInfo(getPackageName(),0).versionName; } catch (PackageManager.NameNotFoundException ignored) { }
@@ -196,6 +206,72 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         Button alerts = button("Manage notification controls",palette.text,palette.panel); alerts.setOnClickListener(v -> enableNotifications()); body.addView(alerts,params(-1,56,12));
         return page;
     }
+    private void protectionSwitch(LinearLayout body, String label, String key, String summary) {
+        Switch option = new Switch(this);
+        option.setText(label);
+        option.setTextColor(palette.text);
+        option.setTextSize(18);
+        option.setMinHeight(dp(56));
+        option.setSwitchPadding(dp(12));
+        option.setChecked(hub.wired.enabled(key));
+        option.setOnCheckedChangeListener((v,checked) -> hub.wired.setting(key,checked));
+        body.addView(option,params(-1,-2,8));
+        body.addView(text(summary,16,palette.muted),params(-1,-2,0));
+    }
+
+    private void showDiagnostics() {
+        WiredMonitor monitor = hub.wired;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(14),dp(8),dp(14),dp(8));
+        TextView status = text("",15,palette.text);
+        panel.addView(status);
+        Button live = button("Record with settings",palette.onAccent,palette.accent);
+        Button test = button("Test without protection",palette.text,palette.panel);
+        panel.addView(live,params(-1,-2,8));
+        panel.addView(test,params(-1,-2,6));
+        ScrollView scroll = new ScrollView(this);
+        TextView output = text("",14,palette.text);
+        output.setTextIsSelectable(true);
+        scroll.addView(output);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,dp(260),1));
+        Button copy = button("Copy log",palette.text,palette.panel);
+        panel.addView(copy,params(-1,-2,6));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("AUX diagnostics")
+            .setView(panel).setPositiveButton("Close",null).create();
+        Runnable refresh = new Runnable() {
+            @Override public void run() {
+                boolean recording = monitor.recording();
+                status.setText(monitor.testing() ? "TEST • Both guards OFF for up to 2 minutes. Stop or close to restore." :
+                    recording ? "Recording with your current settings." :
+                    "Test bypasses both guards. Use low volume while parked. Starting clears the old log. Logs stay in memory.");
+                live.setText(recording ? "Stop recording" : "Record with settings");
+                test.setVisibility(recording ? View.GONE : View.VISIBLE);
+                String log = monitor.report();
+                if (!log.contentEquals(output.getText())) {
+                    output.setText(log);
+                    if (recording) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                }
+                main.postDelayed(this,250);
+            }
+        };
+        live.setOnClickListener(v -> {
+            if (monitor.recording()) monitor.stopRecording(); else monitor.record(false);
+        });
+        test.setOnClickListener(v -> { if (!monitor.recording()) monitor.record(true); });
+        copy.setOnClickListener(v -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("AUX diagnostics",monitor.report()));
+            Toast.makeText(this,"Log copied",Toast.LENGTH_SHORT).show();
+        });
+        dialog.setOnDismissListener(d -> {
+            main.removeCallbacks(refresh);
+            if (monitor.recording()) monitor.stopRecording();
+        });
+        diagnosticsDialog = dialog;
+        dialog.show();
+        refresh.run();
+    }
+
     private void cycleAlbumDisplay() {
         if (compactClock) return;
         textOnlyArt=!textOnlyArt;
@@ -211,7 +287,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         if (!settings) controlsDock.showTouchHints();
     }
     @Override protected void onSaveInstanceState(Bundle state) { state.putInt("ui_process",android.os.Process.myPid()); state.putBoolean("settings_visible",settingsVisible); super.onSaveInstanceState(state); }
-    @Override protected void onDestroy() { if (updater != null) updater.close(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (diagnosticsDialog != null) diagnosticsDialog.dismiss(); if (updater != null) updater.close(); super.onDestroy(); }
     @Override protected void onRestart() { super.onRestart(); showTab(false); }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -242,6 +318,7 @@ public class MainActivity extends Activity implements MediaHub.Observer {
         int playback=playbackState==null ? PlaybackState.STATE_NONE : playbackState.getState();
         artwork.showContent(hub.art(),(playback==PlaybackState.STATE_BUFFERING || playback==PlaybackState.STATE_CONNECTING) && !hub.preloadedArtReady(),available,hub.artist(),hub.album(),hub.title());
         boolean playing = hub.playing();
+        showingPause = playing;
         toggle.setSymbol(playing ? TransportButton.Symbol.PAUSE : TransportButton.Symbol.PLAY); toggle.setContentDescription(playing ? "Pause" : "Play"); toggle.setTooltipText(playing ? "Pause" : "Play");
         enable(previous,hub.canPrevious()); enable(toggle,hub.canToggle()); enable(next,hub.supports(PlaybackState.ACTION_SKIP_TO_NEXT));
         updateProgress();
