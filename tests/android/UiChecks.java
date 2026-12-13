@@ -17,10 +17,25 @@ import java.util.List;
 public class UiChecks extends Instrumentation {
     int checks=0;
     private volatile Activity foregroundActivity;
+    private volatile Activity hintSeenOn;
 
     @Override public void callActivityOnResume(Activity activity) {
         super.callActivityOnResume(activity);
         foregroundActivity = activity;
+        // startActivitySync can return after a short animation is already over.
+        // Observe the rendered frames from resume instead of sampling after launch.
+        if (activity.getClass().getName().endsWith(".MainActivity")) {
+            View header = (View) uncheckedField(activity, "sourceHeader");
+            header.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    if (header.isShown() && (Float) uncheckedField(header, "hintAlpha") > 0) {
+                        hintSeenOn = activity;
+                        header.getViewTreeObserver().removeOnPreDrawListener(this);
+                    }
+                    return true;
+                }
+            });
+        }
     }
 
     @Override public void callActivityOnPause(Activity activity) {
@@ -117,10 +132,10 @@ public class UiChecks extends Instrumentation {
             fixtureState(PlaybackState.STATE_PLAYING);
             Activity player = open();
             View header = (View) field(player, "sourceHeader");
-            for (int attempt = 0; attempt < 40 && (Float) field(header, "hintAlpha") == 0; attempt++) {
+            for (int attempt = 0; attempt < 40 && hintSeenOn != player; attempt++) {
                 Thread.sleep(50);
             }
-            check((Float) field(header, "hintAlpha") > 0, "Opening did not show the header swipe hint");
+            check(hintSeenOn == player, "Opening did not show the header swipe hint");
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
             View source = (View) field(player, "source");
             settle();
@@ -180,12 +195,54 @@ public class UiChecks extends Instrumentation {
             swipeSource(player, true);
             requireTrack(player, TestMediaSource.PAUSED_TRACK);
             ui(player::finish);
-            requireTrack(open(), TestMediaSource.PLAYING_TRACK);
+            Activity reopened = open();
+            requireTrack(reopened, TestMediaSource.PLAYING_TRACK);
+            verifyWiredProtection(reopened, playing);
         } finally {
             if (paused[0] != null) ui(paused[0]::release);
             fixtureState(PlaybackState.STATE_NONE);
             shell("cmd notification disallow_listener " + listener.flattenToString());
         }
+    }
+
+    private void verifyWiredProtection(Activity activity, MediaController source) throws Exception {
+        Object monitor = field(field(activity, "hub"), "wired");
+        Method loss = monitor.getClass().getDeclaredMethod("lost", String.class);
+        Method record = monitor.getClass().getDeclaredMethod("record", boolean.class);
+        Method stop = monitor.getClass().getDeclaredMethod("stopRecording");
+        for (Method action : new Method[]{loss, record, stop}) action.setAccessible(true);
+        // Simulate the route edge only. Commands and callbacks use a real media session.
+        ui(() -> {
+            try {
+                record.invoke(monitor, true);
+                loss.invoke(monitor, "test loss");
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        settle();
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
+            "Diagnostic bypass sent Pause");
+        ui(() -> {
+            try {
+                stop.invoke(monitor);
+                record.invoke(monitor, false);
+                loss.invoke(monitor, "test loss");
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        settle();
+        Method report = monitor.getClass().getDeclaredMethod("report");
+        report.setAccessible(true);
+        for (int i = 0; i < 30 && source.getPlaybackState().getState() != PlaybackState.STATE_PAUSED; i++)
+            Thread.sleep(50);
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PAUSED,
+            "Route loss did not pause the fixture " + report.invoke(monitor));
+        fixtureState(PlaybackState.STATE_PLAYING);
+        settle();
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PAUSED,
+            "An external restart escaped the guard " + report.invoke(monitor));
+        ui(() -> ((View)uncheckedField(activity, "toggle")).performClick());
+        settle();
+        check(source.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
+            "Explicit Play did not override protection " + report.invoke(monitor));
     }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }

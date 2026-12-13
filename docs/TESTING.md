@@ -215,3 +215,19 @@ rejects the upcoming track before the active item changes, then accepts its cach
 description only with matching queue and media IDs. This is background caching,
 with no next-song preview. Source-player behavior on a physical phone remains
 the acceptance check above.
+
+### Wired playback checks for 0.10.0
+
+scripts/test.sh covers timing, strict mode, overrides and bypass. Real device
+checks below require a phone and player. Use low volume while parked.
+
+1. Play Spotify via AUX, display another source, record with settings. Turn
+   off the radio, leave plugged for 20 seconds, then unplug. Copy the log.
+2. Repeat with Test without protection. Verify no guard Pause request. Stop
+   or close and check settings are unchanged. Check two-minute timeout.
+3. Repeat while locked. Try external Play after 20 seconds unplugged and then
+   Play in Big Phone Player. Only the latter should continue with both guards.
+4. Timer alone allows external Play after 15 seconds. Strict alone allows
+   external Play three seconds after a stable replug.
+5. Check cold start with cable in, track changes, remote sessions, source
+   swipes, stale Pause notifications and both switches off. No auto-start.
