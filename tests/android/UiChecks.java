@@ -224,20 +224,25 @@ public class UiChecks extends Instrumentation {
         ui(() -> {
             try {
                 stop.invoke(monitor);
+                record.invoke(monitor, false);
                 loss.invoke(monitor, "test loss");
             } catch (Exception e) { throw new RuntimeException(e); }
         });
         settle();
+        Method report = monitor.getClass().getDeclaredMethod("report");
+        report.setAccessible(true);
+        for (int i = 0; i < 30 && source.getPlaybackState().getState() != PlaybackState.STATE_PAUSED; i++)
+            Thread.sleep(50);
         check(source.getPlaybackState().getState() == PlaybackState.STATE_PAUSED,
-            "Route loss did not pause the fixture");
+            "Route loss did not pause the fixture " + report.invoke(monitor));
         fixtureState(PlaybackState.STATE_PLAYING);
         settle();
         check(source.getPlaybackState().getState() == PlaybackState.STATE_PAUSED,
-            "An external restart escaped the guard");
+            "An external restart escaped the guard " + report.invoke(monitor));
         ui(() -> ((View)uncheckedField(activity, "toggle")).performClick());
         settle();
         check(source.getPlaybackState().getState() == PlaybackState.STATE_PLAYING,
-            "Explicit Play did not override protection");
+            "Explicit Play did not override protection " + report.invoke(monitor));
     }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }

@@ -80,7 +80,6 @@ final class MediaHub {
             try {
                 manager.addOnActiveSessionsChangedListener(sessionsChanged, listener, main);
                 connected = true;
-                wired.connect();
             } catch (SecurityException exception) { disconnect(); return; }
         }
         refresh();
@@ -138,6 +137,8 @@ final class MediaHub {
     private void setSessions(List<MediaController> incoming) { setSessions(incoming, false); }
     private void setSessions(List<MediaController> incoming, boolean preferPlaying) {
         sessions = incoming == null ? new ArrayList<>() : new ArrayList<>(incoming);
+        // Active-session access may be available before the listener binds.
+        wired.connect();
         wired.sessions(sessions);
         MediaController selected = null;
         if (preferPlaying || preferred == null) {
