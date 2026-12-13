@@ -17,10 +17,25 @@ import java.util.List;
 public class UiChecks extends Instrumentation {
     int checks=0;
     private volatile Activity foregroundActivity;
+    private volatile Activity hintSeenOn;
 
     @Override public void callActivityOnResume(Activity activity) {
         super.callActivityOnResume(activity);
         foregroundActivity = activity;
+        // startActivitySync can return after a short animation is already over.
+        // Observe the rendered frames from resume instead of sampling after launch.
+        if (activity.getClass().getName().endsWith(".MainActivity")) {
+            View header = (View) uncheckedField(activity, "sourceHeader");
+            header.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    if (header.isShown() && (Float) uncheckedField(header, "hintAlpha") > 0) {
+                        hintSeenOn = activity;
+                        header.getViewTreeObserver().removeOnPreDrawListener(this);
+                    }
+                    return true;
+                }
+            });
+        }
     }
 
     @Override public void callActivityOnPause(Activity activity) {
@@ -117,10 +132,10 @@ public class UiChecks extends Instrumentation {
             fixtureState(PlaybackState.STATE_PLAYING);
             Activity player = open();
             View header = (View) field(player, "sourceHeader");
-            for (int attempt = 0; attempt < 40 && (Float) field(header, "hintAlpha") == 0; attempt++) {
+            for (int attempt = 0; attempt < 40 && hintSeenOn != player; attempt++) {
                 Thread.sleep(50);
             }
-            check((Float) field(header, "hintAlpha") > 0, "Opening did not show the header swipe hint");
+            check(hintSeenOn == player, "Opening did not show the header swipe hint");
             requireTrack(player, TestMediaSource.PLAYING_TRACK);
             View source = (View) field(player, "source");
             settle();
